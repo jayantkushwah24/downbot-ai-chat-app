@@ -1,6 +1,6 @@
 # Downbot
 
-Downbot is an authentication starter for an AI chat workspace. It includes account registration, login, refresh-token rotation, logout, a protected profile endpoint, and initial conversation/message data models. The backend is JavaScript with Express and MongoDB/Mongoose; the frontend is React, Vite, Tailwind CSS, and Redux Toolkit.
+Downbot is an AI chat workspace starter with account registration, login, refresh-token rotation, logout, protected conversation and message history, and streamed Groq responses with automatic conversation titles. The backend is JavaScript with Express and MongoDB/Mongoose; the frontend is React, Vite, Tailwind CSS, and Redux Toolkit.
 
 ## Requirements
 
@@ -24,6 +24,7 @@ Downbot is an authentication starter for an AI chat workspace. It includes accou
    ```
 
    Set different, random values for `ACCESS_TOKEN_SECRET` and `REFRESH_TOKEN_SECRET` in `backend\.env`. The sample MongoDB URI uses a local database at `mongodb://127.0.0.1:27017/downbot`.
+   Set `GROQ_API_KEY` in `backend\.env` to enable streamed AI replies and automatic titles. The API key remains on the backend.
 
 3. Start the backend and frontend in separate terminals:
 
@@ -133,13 +134,19 @@ Validation and other failures use this envelope:
 ## Conversation models
 
 - `ConversationModel` stores its owning `userId`, a title, the last-message preview, `createdAt`, and automatically maintained `lastUpdate`. Conversations are indexed by owner and most-recent update.
-- `MessageModel` stores its `conversationId`, a `system`/`user`/`assistant` role, text content, and timestamps. Messages are indexed chronologically by conversation.
+- `MessageModel` stores its `conversationId`, a `system`/`user`/`assistant` role, text content, optional response model, and timestamps. Messages are indexed chronologically by conversation.
 
 ## Conversation API
 
+All routes require `Authorization: Bearer <access-token>`.
+
+### `GET /api/v1/conversation`
+
+Returns the authenticated user's conversations, newest first. Optional query parameters: `limit` (1-100, defaults to 50) and `offset` (defaults to 0).
+
 ### `POST /api/v1/conversation`
 
-Requires `Authorization: Bearer <access-token>`. The title is optional; if omitted, it defaults to `"New conversation"`.
+Creates a conversation. The title is optional; if omitted, it defaults to `"New conversation"`.
 
 Request:
 
@@ -164,3 +171,18 @@ Success (`201`):
   }
 }
 ```
+
+### `GET /api/v1/conversation/:conversationId/messages`
+
+Returns that conversation's messages in chronological order within each page. Optional query parameters: `limit` (1-100) and `offset`; offset pages move from the newest messages toward older history.
+
+### `POST /api/v1/conversation/:conversationId/messages/stream`
+
+Stores the user's message and streams the Groq response as Server-Sent Events. Request:
+
+```json
+{ "content": "Explain how server-sent events work." }
+```
+
+The stream emits named events, each with a JSON `data:` payload: `start` (`{ conversationId, message }`), `token` (`{ delta }`), `message` (`{ message }`, including the stored assistant message and model), `conversation_title` (`{ title }`, on the first exchange), and `done` (`{ conversationId }`). Errors before streaming starts use the normal API error envelope; in-stream errors emit `error` (`{ message }`). Title-generation failures emit `title_error` without discarding the completed answer. Use `fetch` to make this POST request and read its response body as a stream.
+

@@ -22,3 +22,7 @@
  *   lastUpdate: Date
  * }} PublicConversation
  */
+
+/**
+ * @typedef {{ conversations: import('./conversation.js').Conversation[], total: number }} ConversationPage
+ */

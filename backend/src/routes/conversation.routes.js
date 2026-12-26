@@ -1,12 +1,37 @@
 import { Router } from 'express';
-import { createConversation } from '../controller/conversation.controller.js';
+import {
+  createConversation,
+  getConversationMessages,
+  listConversations,
+  streamConversationMessage
+} from '../controller/conversation.controller.js';
 import { authMiddleware } from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
-import { createConversationValidator } from '../validators/conversation.validator.js';
+import {
+  createConversationValidator,
+  getMessagesValidator,
+  listConversationsValidator,
+  streamMessageValidator
+} from '../validators/conversation.validator.js';
 
 /** @type {import('express').Router} */
 const router = Router();
 
+router.get('/', authMiddleware, listConversationsValidator, validate, listConversations);
 router.post('/', authMiddleware, createConversationValidator, validate, createConversation);
+router.get(
+  '/:conversationId/messages',
+  authMiddleware,
+  getMessagesValidator,
+  validate,
+  getConversationMessages
+);
+router.post(
+  '/:conversationId/messages/stream',
+  authMiddleware,
+  streamMessageValidator,
+  validate,
+  streamConversationMessage
+);
 
 export default router;

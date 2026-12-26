@@ -1,7 +1,24 @@
-import { createConversation as createConversationRecord } from '../DAO/conversation.dao.js';
+import {
+  countConversationsByUserId,
+  createConversation as createConversationRecord,
+  findConversationByIdForUser,
+  findConversationsByUserId,
+  updateConversationActivity,
+  updateGeneratedConversationTitle
+} from '../DAO/conversation.dao.js';
+import {
+  countMessagesByConversationId,
+  createMessage,
+  findMessagesByConversationId,
+  findRecentMessagesByConversationId
+} from '../DAO/message.dao.js';
+import { env } from '../config/env.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/apiResponse.js';
+import { consumeGroqStream } from '../utils/groqStream.js';
+import { writeSseEvent } from '../utils/sse.js';
+import { createGroqChatStream, generateConversationTitle } from '../services/groqService.js';
 
 /**
  * Maps a conversation document to the public API shape.
@@ -16,6 +33,24 @@ function toPublicConversation(conversation) {
     lastMessage: conversation.lastMessage,
     createdAt: conversation.createdAt,
     lastUpdate: conversation.lastUpdate
+  };
+}
+
+/**
+ * Maps a message document to the public API shape.
+ *
+ * @param {import('../types/message.js').Message} message
+ * @returns {import('../types/message.js').PublicMessage}
+ */
+function toPublicMessage(message) {
+  return {
+    id: message._id.toString(),
+    conversationId: message.conversationId.toString(),
+    role: message.role,
+    content: message.content,
+    ...(message.model ? { model: message.model } : {}),
+    createdAt: message.createdAt,
+    updatedAt: message.updatedAt
   };
 }
 
@@ -44,4 +79,216 @@ export const createConversation = asyncHandler(async (req, res) => {
     'Conversation created',
     { conversation: toPublicConversation(conversation) }
   );
+});
+
+/**
+ * Lists conversations owned by the authenticated user.
+ *
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ * @returns {Promise<import('express').Response>}
+ * @type {import('express').RequestHandler}
+ */
+export const listConversations = asyncHandler(async (req, res) => {
+  const limit = Number(req.query.limit ?? 50);
+  const offset = Number(req.query.offset ?? 0);
+  const [conversations, total] = await Promise.all([
+    findConversationsByUserId(req.user._id, { limit, offset }),
+    countConversationsByUserId(req.user._id)
+  ]);
+
+  return sendSuccess(res, 200, 'Conversations retrieved', {
+    conversations: conversations.map(toPublicConversation),
+    pagination: { limit, offset, total }
+  });
+});
+
+/**
+ * Returns paginated message history for an owned conversation.
+ *
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ * @returns {Promise<import('express').Response>}
+ * @throws {AppError} When the conversation is not owned by the user.
+ * @type {import('express').RequestHandler}
+ */
+export const getConversationMessages = asyncHandler(async (req, res) => {
+  const { conversationId } = req.params;
+  const conversation = await findConversationByIdForUser(conversationId, req.user._id);
+
+  if (!conversation) {
+    throw new AppError(404, 'Conversation not found');
+  }
+
+  const limit = Number(req.query.limit ?? 50);
+  const offset = Number(req.query.offset ?? 0);
+  const [page, total] = await Promise.all([
+    findMessagesByConversationId(conversationId, { limit, offset }),
+    countMessagesByConversationId(conversationId)
+  ]);
+
+  return sendSuccess(res, 200, 'Messages retrieved', {
+    conversationId,
+    messages: page.messages.map(toPublicMessage),
+    pagination: {
+      limit,
+      offset,
+      total,
+      hasMore: page.hasMore,
+      nextOffset: page.nextOffset
+    }
+  });
+});
+
+/**
+ * Persists a user message and streams the Groq response over SSE.
+ *
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ * @returns {Promise<void>}
+ * @throws {AppError} When the conversation is missing or Groq is unavailable.
+ * @type {import('express').RequestHandler}
+ */
+export const streamConversationMessage = asyncHandler(async (req, res) => {
+  const { conversationId } = req.params;
+  const content = req.body.content.trim();
+  const userId = req.user._id;
+  const conversation = await findConversationByIdForUser(conversationId, userId);
+
+  if (!conversation) {
+    throw new AppError(404, 'Conversation not found');
+  }
+
+  if (!env.GROQ_API_KEY) {
+    throw new AppError(503, 'Groq is not configured. Set GROQ_API_KEY on the server.');
+  }
+
+  const previousMessageCount = await countMessagesByConversationId(conversationId);
+  const userMessage = await createMessage({ conversationId, role: 'user', content });
+  await updateConversationActivity(conversationId, userId, content);
+
+  const recentMessages = await findRecentMessagesByConversationId(conversationId);
+  const groqMessages = [
+    {
+      role: 'system',
+      content: 'You are Downbot, a helpful AI assistant. Give clear, accurate, and concise answers.'
+    },
+    ...recentMessages.map(({ role, content: messageContent }) => ({
+      role,
+      content: messageContent
+    }))
+  ];
+  const shouldGenerateTitle =
+    previousMessageCount === 0 && conversation.title === 'New conversation';
+  const streamController = new AbortController();
+  const titleController = new AbortController();
+  let responseStarted = false;
+  let titleTask = null;
+
+  const abortOnDisconnect = () => {
+    if (!res.writableEnded) {
+      streamController.abort();
+      titleController.abort();
+    }
+  };
+
+  res.on('close', abortOnDisconnect);
+
+  try {
+    const groqResponse = await createGroqChatStream(groqMessages, streamController.signal);
+
+    if (streamController.signal.aborted) {
+      return;
+    }
+
+    if (shouldGenerateTitle) {
+      titleTask = generateConversationTitle(content, titleController.signal).then(
+        (title) => ({ title }),
+        (error) => ({ error })
+      );
+    }
+
+    res.status(200).set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    res.flushHeaders();
+    responseStarted = true;
+
+    await writeSseEvent(res, 'start', {
+      conversationId,
+      message: toPublicMessage(userMessage)
+    });
+
+    const assistantContent = await consumeGroqStream(groqResponse.body, (delta) =>
+      writeSseEvent(res, 'token', { delta })
+    );
+
+    if (!assistantContent.trim()) {
+      throw new AppError(502, 'The AI provider returned an empty response.');
+    }
+
+    const assistantMessage = await createMessage({
+      conversationId,
+      role: 'assistant',
+      content: assistantContent,
+      model: env.GROQ_MODEL
+    });
+    await updateConversationActivity(conversationId, userId, assistantContent);
+    await writeSseEvent(res, 'message', { message: toPublicMessage(assistantMessage) });
+
+    if (titleTask) {
+      const titleResult = await titleTask;
+
+      if (titleResult.error) {
+        if (!titleController.signal.aborted) {
+          console.error('Groq conversation-title generation failed.', titleResult.error);
+          await writeSseEvent(res, 'title_error', {
+            message: 'The response completed, but the conversation title could not be generated.'
+          });
+        }
+      } else {
+        const updatedConversation = await updateGeneratedConversationTitle(
+          conversationId,
+          userId,
+          titleResult.title
+        );
+
+        if (updatedConversation) {
+          await writeSseEvent(res, 'conversation_title', {
+            title: updatedConversation.title
+          });
+        }
+      }
+    }
+
+    await writeSseEvent(res, 'done', { conversationId });
+  } catch (error) {
+    if (streamController.signal.aborted || res.destroyed) {
+      titleController.abort();
+      return;
+    }
+
+    if (!responseStarted) {
+      throw error;
+    }
+
+    titleController.abort();
+
+    if (!(error instanceof AppError)) {
+      console.error('Conversation response streaming failed.', error);
+    }
+
+    await writeSseEvent(res, 'error', {
+      message: error instanceof AppError ? error.message : 'The response stream failed.'
+    });
+  } finally {
+    res.off('close', abortOnDisconnect);
+
+    if (responseStarted && !res.writableEnded) {
+      res.end();
+    }
+  }
 });

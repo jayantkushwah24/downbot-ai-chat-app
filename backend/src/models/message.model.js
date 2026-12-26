@@ -16,6 +16,10 @@ const messageSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true
+    },
+    model: {
+      type: String,
+      trim: true
     }
   },
   { timestamps: true }

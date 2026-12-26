@@ -36,5 +36,8 @@ export const env = Object.freeze({
   NODE_ENV: nodeEnv,
   MONGODB_URI: requiredValue('MONGODB_URI'),
   ACCESS_TOKEN_SECRET: accessTokenSecret,
-  REFRESH_TOKEN_SECRET: refreshTokenSecret
+  REFRESH_TOKEN_SECRET: refreshTokenSecret,
+  GROQ_API_KEY: process.env.GROQ_API_KEY?.trim() || '',
+  GROQ_MODEL: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b',
+  GROQ_TITLE_MODEL: process.env.GROQ_TITLE_MODEL?.trim() || 'openai/gpt-oss-20b'
 });
