@@ -9,6 +9,7 @@ import {
 import {
   countMessagesByConversationId,
   createMessage,
+  findFirstUserMessageByConversationId,
   findMessagesByConversationId,
   findRecentMessagesByConversationId
 } from '../DAO/message.dao.js';
@@ -16,9 +17,8 @@ import { env } from '../config/env.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendSuccess } from '../utils/apiResponse.js';
-import { consumeGroqStream } from '../utils/groqStream.js';
 import { writeSseEvent } from '../utils/sse.js';
-import { createGroqChatStream, generateConversationTitle } from '../services/groqService.js';
+import { generateConversationTitle, streamGroqChat } from '../services/groqService.js';
 
 /**
  * Maps a conversation document to the public API shape.
@@ -110,6 +110,59 @@ export const listConversations = asyncHandler(async (req, res) => {
 });
 
 /**
+ * Generates and saves an AI title for an owned conversation that still has its default title.
+ *
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ * @returns {Promise<import('express').Response>}
+ * @type {import('express').RequestHandler}
+ */
+export const generateConversationTitleForUser = asyncHandler(async (req, res) => {
+  const { conversationId } = req.params;
+  const userId = req.user._id;
+  const conversation = await findConversationByIdForUser(conversationId, userId);
+
+  if (!conversation) {
+    throw new AppError(404, 'Conversation not found');
+  }
+
+  if (conversation.title !== 'New conversation') {
+    return sendSuccess(res, 200, 'Conversation title retrieved', {
+      title: conversation.title
+    });
+  }
+
+  const firstUserMessage = await findFirstUserMessageByConversationId(conversationId);
+
+  if (!firstUserMessage?.content) {
+    throw new AppError(409, 'A conversation needs a user message before it can be titled.');
+  }
+
+  const title = await generateConversationTitle(firstUserMessage.content, new AbortController().signal);
+  const updatedConversation = await updateGeneratedConversationTitle(
+    conversationId,
+    userId,
+    title
+  );
+
+  if (updatedConversation) {
+    return sendSuccess(res, 200, 'Conversation title generated', {
+      title: updatedConversation.title
+    });
+  }
+
+  const latestConversation = await findConversationByIdForUser(conversationId, userId);
+
+  if (!latestConversation) {
+    throw new AppError(404, 'Conversation not found');
+  }
+
+  return sendSuccess(res, 200, 'Conversation title retrieved', {
+    title: latestConversation.title
+  });
+});
+
+/**
  * Returns paginated message history for an owned conversation.
  *
  * @param {import('express').Request} req
@@ -184,8 +237,10 @@ export const streamConversationMessage = asyncHandler(async (req, res) => {
       content: messageContent
     }))
   ];
-  const shouldGenerateTitle =
-    previousMessageCount === 0 && conversation.title === 'New conversation';
+  const shouldGenerateTitle = conversation.title === 'New conversation';
+  const titlePrompt = shouldGenerateTitle && previousMessageCount > 0
+    ? (await findFirstUserMessageByConversationId(conversationId))?.content ?? content
+    : content;
   const streamController = new AbortController();
   const titleController = new AbortController();
   let responseStarted = false;
@@ -201,14 +256,8 @@ export const streamConversationMessage = asyncHandler(async (req, res) => {
   res.on('close', abortOnDisconnect);
 
   try {
-    const groqResponse = await createGroqChatStream(groqMessages, streamController.signal);
-
-    if (streamController.signal.aborted) {
-      return;
-    }
-
     if (shouldGenerateTitle) {
-      titleTask = generateConversationTitle(content, titleController.signal).then(
+      titleTask = generateConversationTitle(titlePrompt, titleController.signal).then(
         (title) => ({ title }),
         (error) => ({ error })
       );
@@ -228,8 +277,10 @@ export const streamConversationMessage = asyncHandler(async (req, res) => {
       message: toPublicMessage(userMessage)
     });
 
-    const assistantContent = await consumeGroqStream(groqResponse.body, (delta) =>
-      writeSseEvent(res, 'token', { delta })
+    const assistantContent = await streamGroqChat(
+      groqMessages,
+      streamController.signal,
+      (delta) => writeSseEvent(res, 'token', { delta })
     );
 
     if (!assistantContent.trim()) {

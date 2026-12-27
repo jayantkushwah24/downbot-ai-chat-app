@@ -31,6 +31,8 @@ if (accessTokenSecret === refreshTokenSecret) {
   throw new Error('ACCESS_TOKEN_SECRET and REFRESH_TOKEN_SECRET must be different.');
 }
 
+const groqModel = process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
+
 export const env = Object.freeze({
   PORT: port,
   NODE_ENV: nodeEnv,
@@ -38,6 +40,6 @@ export const env = Object.freeze({
   ACCESS_TOKEN_SECRET: accessTokenSecret,
   REFRESH_TOKEN_SECRET: refreshTokenSecret,
   GROQ_API_KEY: process.env.GROQ_API_KEY?.trim() || '',
-  GROQ_MODEL: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b',
-  GROQ_TITLE_MODEL: process.env.GROQ_TITLE_MODEL?.trim() || 'openai/gpt-oss-20b'
+  GROQ_MODEL: groqModel,
+  GROQ_TITLE_MODEL: process.env.GROQ_TITLE_MODEL?.trim() || groqModel
 });

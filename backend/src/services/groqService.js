@@ -1,109 +1,138 @@
+import { ChatGroq } from '@langchain/groq';
+import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { env } from '../config/env.js';
 import { AppError } from '../utils/AppError.js';
 
-const chatCompletionsUrl = 'https://api.groq.com/openai/v1/chat/completions';
-
-async function requestCompletion(payload, signal) {
+function createModel(model, { temperature, maxTokens, maxRetries = 1 }) {
   if (!env.GROQ_API_KEY) {
     throw new AppError(503, 'Groq is not configured. Set GROQ_API_KEY on the server.');
   }
 
-  let response;
+  return new ChatGroq({
+    apiKey: env.GROQ_API_KEY,
+    model,
+    temperature,
+    maxTokens,
+    maxRetries,
+    timeout: 120000
+  });
+}
 
-  try {
-    response = await fetch(chatCompletionsUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.GROQ_API_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload),
-      signal
-    });
-  } catch (error) {
-    if (signal?.aborted) {
-      throw error;
+function toLangChainMessages(messages) {
+  return messages.map(({ role, content }) => {
+    if (role === 'system') {
+      return new SystemMessage(content);
     }
 
-    console.error('Groq request could not be completed.', error);
-    throw new AppError(502, 'The AI provider is unavailable.');
+    if (role === 'user') {
+      return new HumanMessage(content);
+    }
+
+    if (role === 'assistant') {
+      return new AIMessage(content);
+    }
+
+    throw new AppError(500, 'Conversation history contains an unsupported message role.');
+  });
+}
+
+function getText(content) {
+  if (typeof content === 'string') {
+    return content;
   }
 
-  if (!response.ok) {
-    console.error(`Groq returned HTTP ${response.status}.`);
-    await response.body?.cancel();
-    throw new AppError(502, 'The AI provider rejected the request.');
+  if (!Array.isArray(content)) {
+    return '';
   }
 
-  return response;
+  return content
+    .map((block) => {
+      if (typeof block === 'string') {
+        return block;
+      }
+
+      return block?.type === 'text' && typeof block.text === 'string'
+        ? block.text
+        : '';
+    })
+    .join('');
+}
+
+function throwProviderError(error, signal, operation) {
+  if (signal?.aborted) {
+    throw error;
+  }
+
+  console.error(`LangChain Groq ${operation} failed.`, error);
+  throw new AppError(502, 'The AI provider is unavailable.');
 }
 
 /**
- * Opens a Groq chat-completion stream.
+ * Streams model output through an onDelta callback and returns the saved text.
  *
  * @param {{role: string, content: string}[]} messages
  * @param {AbortSignal} signal
- * @returns {Promise<Response>}
- * @throws {AppError} When Groq is unavailable or rejects the request.
+ * @param {(delta: string) => Promise<unknown>} onDelta
+ * @returns {Promise<string>}
  */
-export async function createGroqChatStream(messages, signal) {
-  const response = await requestCompletion(
-    {
-      model: env.GROQ_MODEL,
-      messages,
-      stream: true,
-      temperature: 0.7,
-      max_tokens: 4096
-    },
-    signal
-  );
+export async function streamGroqChat(messages, signal, onDelta) {
+  const model = createModel(env.GROQ_MODEL, {
+    temperature: 0.7,
+    maxTokens: 4096,
+    maxRetries: 0
+  });
+  let content = '';
 
-  if (!response.body) {
-    throw new AppError(502, 'The AI provider returned an empty stream.');
+  try {
+    const stream = await model.stream(toLangChainMessages(messages), { signal });
+
+    for await (const chunk of stream) {
+      const delta = getText(chunk.content);
+
+      if (delta) {
+        content += delta;
+        await onDelta(delta);
+      }
+    }
+  } catch (error) {
+    throwProviderError(error, signal, 'response stream');
   }
 
-  return response;
+  return content;
 }
 
 /**
- * Generates a short title from a conversation's first message.
+ * Generates a concise, prompt-specific conversation title.
  *
  * @param {string} prompt
  * @param {AbortSignal} signal
  * @returns {Promise<string>}
- * @throws {AppError} When Groq returns an unusable title.
+ * @throws {AppError} When Groq cannot return a usable title.
  */
 export async function generateConversationTitle(prompt, signal) {
-  const response = await requestCompletion(
-    {
-      model: env.GROQ_TITLE_MODEL,
-      messages: [
-        {
-          role: 'system',
-          content: 'Create a concise conversation title of at most 8 words. Return only the title.'
-        },
-        { role: 'user', content: prompt }
-      ],
-      stream: false,
-      temperature: 0.2,
-      max_tokens: 32
-    },
-    signal
-  );
-
-  let result;
+  const model = createModel(env.GROQ_TITLE_MODEL, { temperature: 0.2, maxTokens: 48 });
+  let response;
 
   try {
-    result = await response.json();
+    response = await model.invoke(
+      [
+        new SystemMessage(
+          "Create a short title for this chat based on the user's first message. " +
+          "Describe the user's intent in 3 to 8 words. Return only the title, without quotes or punctuation."
+        ),
+        new HumanMessage(prompt)
+      ],
+      { signal }
+    );
   } catch (error) {
-    console.error('Groq returned invalid title response JSON.', error);
-    throw new AppError(502, 'The AI provider returned an invalid title response.');
+    throwProviderError(error, signal, 'title generation');
   }
 
-  const title = result.choices?.[0]?.message?.content
-    ?.trim()
+  const title = getText(response.content)
+    .trim()
     .replace(/^["'`]+|["'`]+$/g, '')
     .replace(/\s+/g, ' ')
+    .replace(/[.!?]+$/g, '')
     .slice(0, 120);
 
   if (!title) {

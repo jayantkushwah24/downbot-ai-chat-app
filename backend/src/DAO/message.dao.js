@@ -23,6 +23,21 @@ export async function countMessagesByConversationId(conversationId) {
 }
 
 /**
+ * Loads the first user message to use as the conversation-title prompt.
+ *
+ * @param {string|import('mongoose').Types.ObjectId} conversationId
+ * @returns {Promise<{content: string}|null>}
+ * @throws {Error} When MongoDB rejects the query.
+ */
+export async function findFirstUserMessageByConversationId(conversationId) {
+  return MessageModel.findOne({ conversationId, role: 'user' })
+    .sort({ createdAt: 1, _id: 1 })
+    .select({ content: 1 })
+    .lean()
+    .exec();
+}
+
+/**
  * Loads the latest messages in chronological order for model context.
  *
  * @param {string|import('mongoose').Types.ObjectId} conversationId

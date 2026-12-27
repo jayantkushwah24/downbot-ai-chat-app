@@ -5,6 +5,7 @@ export function ConversationSidebar({
   currentConversationId,
   listStatus,
   loadMoreStatus,
+  isCreatingConversation,
   conversationTotal,
   user,
   mobileOpen,
@@ -13,6 +14,12 @@ export function ConversationSidebar({
   onSelectConversation,
   onLoadMore
 }) {
+  const visibleConversations = conversations.filter((conversation) => {
+    const title = conversation.title?.trim();
+    const hasGeneratedTitle = title && title.toLowerCase() !== 'new conversation';
+    return hasGeneratedTitle || Boolean(conversation.lastMessage?.trim());
+  });
+
   return (
     <>
       {mobileOpen && (
@@ -50,10 +57,13 @@ export function ConversationSidebar({
           <button
             type="button"
             onClick={onNewChat}
-            className="flex h-11 w-full items-center gap-3 rounded-xl border border-slate-200 px-3.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            disabled={isCreatingConversation}
+            className="flex h-11 w-full items-center gap-3 rounded-xl border border-slate-200 px-3.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
-            <Plus size={17} />
-            New chat
+            {isCreatingConversation
+              ? <LoaderCircle size={17} className="animate-spin" />
+              : <Plus size={17} />}
+            {isCreatingConversation ? 'Creating chat...' : 'New chat'}
           </button>
         </div>
 
@@ -61,7 +71,7 @@ export function ConversationSidebar({
           Your conversations
         </div>
         <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-4" aria-label="Your conversations">
-          {conversations.map((conversation) => (
+          {visibleConversations.map((conversation) => (
             <button
               key={conversation.id}
               type="button"
@@ -78,26 +88,24 @@ export function ConversationSidebar({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium">
-                  {conversation.title || 'New conversation'}
+                  {conversation.title?.trim()
+                    && conversation.title.trim().toLowerCase() !== 'new conversation'
+                    ? conversation.title
+                    : 'Untitled chat'}
                 </span>
-                {conversation.lastMessage && (
-                  <span className="mt-1 block truncate text-xs text-slate-400 dark:text-slate-500">
-                    {conversation.lastMessage}
-                  </span>
-                )}
               </span>
             </button>
           ))}
 
-          {listStatus === 'loading' && conversations.length === 0 && (
+          {listStatus === 'loading' && visibleConversations.length === 0 && (
             <div className="flex items-center gap-2 px-3 py-3 text-xs text-slate-400" role="status">
               <LoaderCircle size={14} className="animate-spin" />
               Loading conversations
             </div>
           )}
-          {listStatus !== 'loading' && conversations.length === 0 && (
+          {listStatus !== 'loading' && visibleConversations.length === 0 && (
             <p className="px-3 py-3 text-xs leading-5 text-slate-400 dark:text-slate-500">
-              Your conversations will appear here.
+              Your conversations will appear here after you send a message.
             </p>
           )}
           {conversations.length < conversationTotal && (

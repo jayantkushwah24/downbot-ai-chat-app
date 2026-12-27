@@ -33,6 +33,15 @@ export const conversationApi = {
     return data.data.conversation;
   },
 
+  async generateTitle(accessToken, conversationId, { signal } = {}) {
+    const { data } = await client.post(
+      `/v1/conversation/${encodeURIComponent(conversationId)}/title`,
+      {},
+      authConfig(accessToken, signal)
+    );
+    return data.data.title;
+  },
+
   async messages(accessToken, conversationId, { limit = 50, offset = 0, signal } = {}) {
     const { data } = await client.get(
       `/v1/conversation/${encodeURIComponent(conversationId)}/messages`,

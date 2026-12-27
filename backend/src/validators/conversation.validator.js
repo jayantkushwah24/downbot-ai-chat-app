@@ -57,6 +57,15 @@ export const getMessagesValidator = [
 ];
 
 /**
+ * Validates the conversation identifier for title generation.
+ *
+ * @type {import('express-validator').ValidationChain[]}
+ */
+export const generateConversationTitleValidator = [
+  param('conversationId').isMongoId().withMessage('Conversation ID is invalid')
+];
+
+/**
  * Validates a streamed user message and its conversation identifier.
  *
  * @type {import('express-validator').ValidationChain[]}

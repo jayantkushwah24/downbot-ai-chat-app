@@ -35,11 +35,12 @@ export function ChatWorkspace() {
     listStatus,
     messagesStatus,
     isSending,
+    isCreatingConversation,
     loadMoreStatus,
     error,
     notice,
-    beginNewConversation,
     cancelStreaming,
+    createNewConversation,
     loadMoreConversations,
     refreshConversations,
     selectConversation,
@@ -51,6 +52,9 @@ export function ChatWorkspace() {
     () => conversations.find((item) => item.id === currentConversationId),
     [conversations, currentConversationId]
   );
+  const currentTitle = currentConversation?.title?.trim();
+  const hasGeneratedCurrentTitle = currentTitle
+    && currentTitle.toLowerCase() !== 'new conversation';
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' });
@@ -65,9 +69,9 @@ export function ChatWorkspace() {
     await logout();
   }
 
-  function handleNewChat() {
-    beginNewConversation();
+  async function handleNewChat() {
     setMobileSidebarOpen(false);
+    await createNewConversation();
   }
 
   async function handleSelectConversation(conversationId) {
@@ -82,6 +86,7 @@ export function ChatWorkspace() {
         currentConversationId={currentConversationId}
         listStatus={listStatus}
         loadMoreStatus={loadMoreStatus}
+        isCreatingConversation={isCreatingConversation}
         conversationTotal={conversationTotal}
         user={user}
         mobileOpen={mobileSidebarOpen}
@@ -103,7 +108,11 @@ export function ChatWorkspace() {
               <Menu size={19} />
             </button>
             <h1 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
-              {currentConversation?.title || 'New chat'}
+              {hasGeneratedCurrentTitle
+                ? currentTitle
+                : currentConversation?.lastMessage?.trim()
+                  ? 'Untitled chat'
+                  : 'New chat'}
             </h1>
           </div>
 
@@ -200,6 +209,7 @@ export function ChatWorkspace() {
                       key={prompt}
                       type="button"
                       onClick={() => void handleSend(prompt)}
+                      disabled={isCreatingConversation}
                       className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-xs font-medium text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-slate-700 dark:bg-[#20222b] dark:text-slate-300 dark:hover:border-indigo-900 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-200"
                     >
                       <MessageSquare size={14} />
@@ -213,6 +223,7 @@ export function ChatWorkspace() {
 
           <ChatComposer
             isSending={isSending}
+            isDisabled={isCreatingConversation}
             onSend={handleSend}
             onStop={cancelStreaming}
           />

@@ -1,7 +1,7 @@
 import { ArrowUp, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-export function ChatComposer({ isSending, onSend, onStop }) {
+export function ChatComposer({ isSending, isDisabled = false, onSend, onStop }) {
   const [draft, setDraft] = useState('');
   const textareaRef = useRef(null);
 
@@ -18,7 +18,7 @@ export function ChatComposer({ isSending, onSend, onStop }) {
     event.preventDefault();
     const content = draft.trim();
 
-    if (!content || isSending) {
+    if (!content || isSending || isDisabled) {
       return;
     }
 
@@ -50,6 +50,7 @@ export function ChatComposer({ isSending, onSend, onStop }) {
           onKeyDown={handleKeyDown}
           rows={1}
           maxLength={30000}
+          disabled={isDisabled}
           placeholder="Message Downbot..."
           aria-label="Message Downbot"
           className="block max-h-[180px] min-h-[46px] w-full resize-none bg-transparent px-3 py-3 text-sm leading-6 text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
@@ -71,7 +72,7 @@ export function ChatComposer({ isSending, onSend, onStop }) {
           ) : (
             <button
               type="submit"
-              disabled={!draft.trim()}
+              disabled={!draft.trim() || isDisabled}
               className="flex h-9 w-9 items-center justify-center rounded-full bg-[#272b40] text-white transition hover:bg-[#3b4261] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 dark:bg-indigo-300 dark:text-slate-950 dark:hover:bg-indigo-200 dark:disabled:bg-slate-700 dark:disabled:text-slate-500"
               aria-label="Send message"
               title="Send message"

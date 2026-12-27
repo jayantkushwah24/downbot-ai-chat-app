@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   createConversation,
+  generateConversationTitleForUser,
   getConversationMessages,
   listConversations,
   streamConversationMessage
@@ -9,6 +10,7 @@ import { authMiddleware } from '../middleware/auth.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
 import {
   createConversationValidator,
+  generateConversationTitleValidator,
   getMessagesValidator,
   listConversationsValidator,
   streamMessageValidator
@@ -19,6 +21,13 @@ const router = Router();
 
 router.get('/', authMiddleware, listConversationsValidator, validate, listConversations);
 router.post('/', authMiddleware, createConversationValidator, validate, createConversation);
+router.post(
+  '/:conversationId/title',
+  authMiddleware,
+  generateConversationTitleValidator,
+  validate,
+  generateConversationTitleForUser
+);
 router.get(
   '/:conversationId/messages',
   authMiddleware,

@@ -17,10 +17,11 @@ import {
   messagesLoaded,
   messagesLoadFailed,
   messageSendStarted,
+  newConversationFailed,
+  newConversationStarted,
   optimisticMessagesAdded,
   resetConversations,
   serverUserMessageReceived,
-  startNewConversation,
   streamCancelled,
   streamCompleted,
   streamDeltaReceived,
@@ -45,6 +46,7 @@ export function useConversation() {
   const conversationState = useSelector((state) => state.conversation);
   const streamController = useRef(null);
   const historyController = useRef(null);
+  const createController = useRef(null);
   const sendInProgress = useRef(false);
 
   const refreshConversations = useCallback(async (signal) => {
@@ -71,6 +73,8 @@ export function useConversation() {
 
     streamController.current?.abort();
     historyController.current?.abort();
+    createController.current?.abort();
+    createController.current = null;
     const controller = new AbortController();
     historyController.current = controller;
     dispatch(conversationSelected(conversationId));
@@ -83,6 +87,29 @@ export function useConversation() {
         conversationId,
         messages: result.messages
       }));
+
+      const conversation = conversationState.conversations.find(
+        (item) => item.id === conversationId
+      );
+      const needsTitle = conversation?.title?.trim().toLowerCase() === 'new conversation';
+
+      if (needsTitle && result.messages.some((message) => message.role === 'user')) {
+        try {
+          const title = await conversationApi.generateTitle(accessToken, conversationId, {
+            signal: controller.signal
+          });
+
+          if (!controller.signal.aborted) {
+            dispatch(conversationTitleReceived({ conversationId, title }));
+          }
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            dispatch(titleGenerationFailed({
+              message: `The conversation loaded, but its AI title could not be generated: ${getConversationErrorMessage(error)}`
+            }));
+          }
+        }
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
         dispatch(messagesLoadFailed({
@@ -95,7 +122,12 @@ export function useConversation() {
         historyController.current = null;
       }
     }
-  }, [accessToken, conversationState.currentConversationId, dispatch]);
+  }, [
+    accessToken,
+    conversationState.conversations,
+    conversationState.currentConversationId,
+    dispatch
+  ]);
 
   const loadMoreConversations = useCallback(async () => {
     if (!accessToken || conversationState.loadMoreStatus === 'loading') {
@@ -120,13 +152,46 @@ export function useConversation() {
     dispatch
   ]);
 
-  const beginNewConversation = useCallback(() => {
+  const createNewConversation = useCallback(async () => {
+    if (
+      !accessToken
+      || conversationState.isCreatingConversation
+      || createController.current
+    ) {
+      return false;
+    }
+
     streamController.current?.abort();
     historyController.current?.abort();
     streamController.current = null;
     historyController.current = null;
-    dispatch(startNewConversation());
-  }, [dispatch]);
+    createController.current?.abort();
+    const controller = new AbortController();
+    createController.current = controller;
+    dispatch(newConversationStarted());
+
+    try {
+      const conversation = await conversationApi.create(accessToken, {
+        signal: controller.signal
+      });
+
+      if (controller.signal.aborted) {
+        return false;
+      }
+
+      dispatch(conversationCreated(conversation));
+      return true;
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        dispatch(newConversationFailed(getConversationErrorMessage(error)));
+      }
+      return false;
+    } finally {
+      if (createController.current === controller) {
+        createController.current = null;
+      }
+    }
+  }, [accessToken, conversationState.isCreatingConversation, dispatch]);
 
   const cancelStreaming = useCallback(() => {
     const controller = streamController.current;
@@ -142,7 +207,12 @@ export function useConversation() {
   const sendMessage = useCallback(async (rawContent) => {
     const content = rawContent.trim();
 
-    if (!accessToken || !content || sendInProgress.current) {
+    if (
+      !accessToken
+      || !content
+      || sendInProgress.current
+      || conversationState.isCreatingConversation
+    ) {
       return false;
     }
 
@@ -260,14 +330,15 @@ export function useConversation() {
       controller.abort();
       streamController.current?.abort();
       historyController.current?.abort();
+      createController.current?.abort();
       dispatch(resetConversations());
     };
   }, [dispatch, refreshConversations]);
 
   return {
     ...conversationState,
-    beginNewConversation,
     cancelStreaming,
+    createNewConversation,
     loadMoreConversations,
     refreshConversations,
     selectConversation,

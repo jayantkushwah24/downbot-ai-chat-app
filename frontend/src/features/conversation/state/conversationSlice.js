@@ -7,6 +7,7 @@ const initialState = {
   messages: [],
   listStatus: 'idle',
   loadMoreStatus: 'idle',
+  isCreatingConversation: false,
   messagesStatus: 'idle',
   isSending: false,
   error: null,
@@ -23,8 +24,23 @@ const conversationSlice = createSlice({
       state.error = null;
     },
     conversationListLoaded(state, action) {
-      state.conversations = action.payload.conversations;
-      state.conversationTotal = action.payload.pagination.total;
+      const conversationsById = new Map(
+        action.payload.conversations.map((conversation) => [conversation.id, conversation])
+      );
+
+      for (const conversation of state.conversations) {
+        if (!conversationsById.has(conversation.id)) {
+          conversationsById.set(conversation.id, conversation);
+        }
+      }
+
+      state.conversations = [...conversationsById.values()].sort(
+        (left, right) => Date.parse(right.lastUpdate) - Date.parse(left.lastUpdate)
+      );
+      state.conversationTotal = Math.max(
+        action.payload.pagination.total,
+        state.conversations.length
+      );
       state.listStatus = 'ready';
       state.error = null;
     },
@@ -49,6 +65,20 @@ const conversationSlice = createSlice({
       state.loadMoreStatus = 'ready';
       state.error = action.payload;
     },
+    newConversationStarted(state) {
+      state.currentConversationId = null;
+      state.messages = [];
+      state.messagesStatus = 'idle';
+      state.isSending = false;
+      state.isCreatingConversation = true;
+      state.activeStreamId = null;
+      state.error = null;
+      state.notice = null;
+    },
+    newConversationFailed(state, action) {
+      state.isCreatingConversation = false;
+      state.error = action.payload;
+    },
     conversationCreated(state, action) {
       state.conversations = [
         action.payload,
@@ -58,6 +88,7 @@ const conversationSlice = createSlice({
       state.currentConversationId = action.payload.id;
       state.messages = [];
       state.messagesStatus = 'ready';
+      state.isCreatingConversation = false;
       state.error = null;
       state.notice = null;
     },
@@ -66,6 +97,7 @@ const conversationSlice = createSlice({
       state.messages = [];
       state.messagesStatus = action.payload ? 'loading' : 'idle';
       state.isSending = false;
+      state.isCreatingConversation = false;
       state.activeStreamId = null;
       state.error = null;
       state.notice = null;
@@ -85,15 +117,6 @@ const conversationSlice = createSlice({
 
       state.messagesStatus = 'ready';
       state.error = action.payload.message;
-    },
-    startNewConversation(state) {
-      state.currentConversationId = null;
-      state.messages = [];
-      state.messagesStatus = 'idle';
-      state.isSending = false;
-      state.activeStreamId = null;
-      state.error = null;
-      state.notice = null;
     },
     messageSendStarted(state, action) {
       state.isSending = true;
@@ -198,6 +221,14 @@ const conversationSlice = createSlice({
         }
       }
 
+      const pendingUserIndex = state.messages.findLastIndex(
+        (message) => message.pending && message.streamId === action.payload.streamId
+      );
+
+      if (pendingUserIndex !== -1) {
+        state.messages.splice(pendingUserIndex, 1);
+      }
+
       state.isSending = false;
       state.error = action.payload.message;
     },
@@ -239,8 +270,9 @@ const conversationSlice = createSlice({
       state.activeStreamId = null;
       state.notice = 'Response stopped.';
     },
-    titleGenerationFailed(state) {
-      state.notice = 'Your reply was saved, but its conversation title could not be generated.';
+    titleGenerationFailed(state, action) {
+      state.notice = action.payload?.message
+        ?? 'Your reply was saved, but its conversation title could not be generated.';
     },
     clearConversationFeedback(state) {
       state.error = null;
@@ -268,10 +300,11 @@ export const {
   messagesLoaded,
   messagesLoadFailed,
   messageSendStarted,
+  newConversationFailed,
+  newConversationStarted,
   optimisticMessagesAdded,
   resetConversations,
   serverUserMessageReceived,
-  startNewConversation,
   streamCancelled,
   streamCompleted,
   streamDeltaReceived,
