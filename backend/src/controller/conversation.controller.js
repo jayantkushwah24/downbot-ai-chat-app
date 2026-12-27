@@ -90,11 +90,17 @@ export const createConversation = asyncHandler(async (req, res) => {
  * @type {import('express').RequestHandler}
  */
 export const listConversations = asyncHandler(async (req, res) => {
+  const userId = req.user?._id;
+
+  if (!userId) {
+    throw new AppError(401, 'Invalid credentials');
+  }
+
   const limit = Number(req.query.limit ?? 50);
   const offset = Number(req.query.offset ?? 0);
   const [conversations, total] = await Promise.all([
-    findConversationsByUserId(req.user._id, { limit, offset }),
-    countConversationsByUserId(req.user._id)
+    findConversationsByUserId(userId, { limit, offset }),
+    countConversationsByUserId(userId)
   ]);
 
   return sendSuccess(res, 200, 'Conversations retrieved', {

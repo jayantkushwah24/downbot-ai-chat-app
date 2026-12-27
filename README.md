@@ -41,6 +41,8 @@ Login and registration are separate browser routes at `/login` and `/register`, 
 
 The theme button cycles between System, Light, and Dark. System is the default and follows the operating system preference; explicit choices are saved in the browser.
 
+After sign-in, the workspace shows the user's conversations in a sidebar and streams chat replies into the conversation view. The header includes the current Free plan label, theme control, and logout action. Subscription display is currently a UI label; billing and plan management are not connected to a backend.
+
 Run `npm --prefix backend run build` to check backend entry-point syntax and `npm --prefix frontend run build` to create the production frontend bundle.
 
 ## Authentication API
@@ -142,7 +144,7 @@ All routes require `Authorization: Bearer <access-token>`.
 
 ### `GET /api/v1/conversation`
 
-Returns the authenticated user's conversations, newest first. Optional query parameters: `limit` (1-100, defaults to 50) and `offset` (defaults to 0).
+Returns only conversations owned by the authenticated user, newest first. Ownership comes from the verified access token; a client-supplied user ID is ignored. Optional query parameters: `limit` (1-100, defaults to 50) and `offset` (defaults to 0).
 
 ### `POST /api/v1/conversation`
 

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Navigate, Route, Routes } from 'react-router';
 import { useAuth } from './features/auth/hooks/useAuth.js';
 import { AuthLayout } from './features/auth/ui/AuthLayout.jsx';
-import { DashboardPage } from './features/auth/ui/DashboardPage.jsx';
+import { ChatWorkspace } from './features/conversation/ui/ChatWorkspace.jsx';
 import { LoginPage } from './features/auth/ui/LoginPage.jsx';
 import { RegisterPage } from './features/auth/ui/RegisterPage.jsx';
 
@@ -37,7 +37,7 @@ export default function App() {
         path="/register"
         element={user ? <Navigate to="/" replace /> : <AuthLayout><RegisterPage /></AuthLayout>}
       />
-      <Route path="/" element={user ? <DashboardPage /> : <Navigate to="/login" replace />} />
+      <Route path="/" element={user ? <ChatWorkspace /> : <Navigate to="/login" replace />} />
       <Route path="*" element={<Navigate to={user ? '/' : '/login'} replace />} />
     </Routes>
   );
